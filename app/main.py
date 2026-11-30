@@ -55,7 +55,9 @@ def analyze_url(req: Req, request: Request):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    ai_env = sorted(k for k in os.environ if "groq" in k.lower() or "anthropic" in k.lower())  # names only, never values
+    return {"ok": True, "ai": {"groq_key_detected": bool(os.getenv("GROQ_API_KEY")), "claude_key_detected": bool(os.getenv("ANTHROPIC_API_KEY")),
+                               "ai_related_env_names": ai_env}}
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

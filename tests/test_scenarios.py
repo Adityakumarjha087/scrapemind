@@ -238,7 +238,9 @@ def test_browser_cannot_reach_private_subrequests():
 # ---------- UI / API surface ----------
 def test_ui_and_health():
     assert client.get("/").status_code == 200 and "Analyze" in client.get("/").text
-    assert client.get("/api/health").json() == {"ok": True}
+    h = client.get("/api/health").json()
+    assert h["ok"] is True and set(h["ai"]) == {"groq_key_detected", "claude_key_detected", "ai_related_env_names"}
+    assert "gsk_" not in str(h)
     assert client.get("/static/index.html").status_code == 200
     assert client.get("/static/../main.py").status_code in (400, 404)
 
