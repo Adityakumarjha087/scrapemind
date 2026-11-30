@@ -49,42 +49,52 @@ def _types(item):
     return [t] if isinstance(t, str) else list(t)
 
 
-def _detect_rendering(soup, html, text_len):
-    scripts = soup.find_all("script")
-    noscript = soup.find("noscript")
-    ext = [s for s in scripts if s.get("src")]
-    low = html.lower()
-    techs = [n for n, keys in FRAMEWORKS.items() if any(k.lower() in low for k in keys)]
-    spa_shell = bool(soup.select_one("#root:empty, #app:empty, #__next:empty")) or \
-        (soup.select_one("#root, #app, #__next") is not None and text_len < 400)
-    inline_bytes = sum(len(s.string or "") for s in scripts if not s.get("src") and s.get("type") != "application/ld+json")
-    nos = (noscript.get_text(" ", strip=True).lower() if noscript else "")
-    nos_js = text_len < 1500 and "javascript" in nos and any(w in nos for w in ("enable", "disabled", "not available", "required", "turn on"))
-    needs_js = spa_shell or nos_js or text_len < 25 or (text_len < 400 and (len(scripts) > 5 or inline_bytes > 1500)) or \
-        (text_len < 400 and bool(ext) and "document.write" not in low and len(scripts) >= 3 and inline_bytes > 300)
+def _page_facts(tree) -> dict:
+    """Everything that needs the *intact* tree (scripts, noscript, empty app roots, captcha widgets, raw text).
+    Gathered once so the HTML is parsed a single time; the tree is then stripped for text/structure analysis."""
+    scripts = tree.find_all("script")
+    noscript = tree.find("noscript")
+    machinery = [t.get("src", "") + " " + t.get("href", "") for t in tree.find_all(["script", "iframe", "link"])]
+    machinery += [" ".join(t.get("class", [])) for t in tree.select("[class*=captcha], [class*=recaptcha]")]
+    machinery += [t.get("src", "") for t in tree.find_all("iframe")]
     return {
-        "type": "client-rendered (JavaScript required)" if needs_js else "server-rendered (plain HTML)",
-        "needs_javascript": needs_js,
-        "script_tags": len(scripts), "external_scripts": len(ext), "visible_text_chars": text_len,
-        "technologies": techs, "has_embedded_state": "__NEXT_DATA__" in html or "__NUXT__" in html
-        or "window.__INITIAL_STATE__" in html,
-        "noscript_hint": (noscript.get_text(" ", strip=True)[:140] if noscript else None),
+        "scripts": len(scripts), "ext": sum(1 for x in scripts if x.get("src")),
+        "inline_bytes": sum(len(x.string or "") for x in scripts if not x.get("src") and x.get("type") != "application/ld+json"),
+        "noscript": noscript.get_text(" ", strip=True) if noscript else None,
+        "spa_empty": bool(tree.select_one("#root:empty, #app:empty, #__next:empty")),
+        "spa_root": tree.select_one("#root, #app, #__next") is not None,
+        "machinery": " ".join(machinery).lower(),
+        "vis_low": tree.get_text(" ", strip=True).lower(),
     }
 
 
-def _detect_protection(fr: FetchResult, html: str):
+def _detect_rendering(facts, html, text_len):
+    low = html.lower()
+    techs = [n for n, keys in FRAMEWORKS.items() if any(k.lower() in low for k in keys)]
+    spa_shell = facts["spa_empty"] or (facts["spa_root"] and text_len < 400)
+    inline_bytes, n_scripts, ext = facts["inline_bytes"], facts["scripts"], facts["ext"]
+    nos = (facts["noscript"] or "").lower()
+    nos_js = text_len < 1500 and "javascript" in nos and any(w in nos for w in ("enable", "disabled", "not available", "required", "turn on"))
+    needs_js = spa_shell or nos_js or text_len < 25 or (text_len < 400 and (n_scripts > 5 or inline_bytes > 1500)) or \
+        (text_len < 400 and bool(ext) and "document.write" not in low and n_scripts >= 3 and inline_bytes > 300)
+    return {
+        "type": "client-rendered (JavaScript required)" if needs_js else "server-rendered (plain HTML)",
+        "needs_javascript": needs_js,
+        "script_tags": n_scripts, "external_scripts": ext, "visible_text_chars": text_len,
+        "technologies": techs, "has_embedded_state": "__NEXT_DATA__" in html or "__NUXT__" in html
+        or "window.__INITIAL_STATE__" in html,
+        "noscript_hint": (facts["noscript"][:140] if facts["noscript"] is not None else None),
+    }
+
+
+def _detect_protection(fr: FetchResult, facts: dict):
     skip = {"content-security-policy", "content-security-policy-report-only", "permissions-policy", "link", "report-to", "nel", "feature-policy"}
     hdr = " ".join(f"{k}:{v}" for k, v in fr.headers.items() if k.lower() not in skip).lower()
-    low = html.lower()
-    sp = BeautifulSoup(html, "lxml")
-    # only look at machinery (script/iframe/link sources, inline scripts, widget classes) - never visible article text
-    parts = [t.get("src", "") + " " + t.get("href", "") for t in sp.find_all(["script", "iframe", "link"])]
-    parts += [" ".join(t.get("class", [])) for t in sp.select("[class*=captcha], [class*=recaptcha]")]
-    parts += [t.get("src", "") for t in sp.find_all("iframe")]
-    machinery = " ".join(parts).lower()
+    # only look at machinery (script/iframe/link sources, widget classes) - never visible article text
+    machinery = facts["machinery"]
     machinery = machinery.replace("cdnjs.cloudflare.com", "")  # public JS CDN, not a bot wall
     found = [n for n, keys in PROTECTION.items() if any(k in hdr or k in machinery for k in keys)]
-    vis_low = sp.get_text(" ", strip=True).lower()
+    vis_low = facts["vis_low"]
     vis_len = len(vis_low)
     cdn = []
     blocked = fr.status in (401, 403, 429, 503) or (vis_len < 1500 and any(
@@ -185,12 +195,13 @@ def _selector_candidates(soup):
 
 def analyze(fr: FetchResult, js_hint: bool = False) -> dict:
     """js_hint: the plain-HTTP pass proved this site needs JavaScript (we are now analysing browser-rendered HTML)."""
-    soup = BeautifulSoup(fr.html, "lxml")
+    soup = BeautifulSoup(fr.html, "lxml")          # the ONLY parse (was 4: free-tier CPU is ~10x slower than a laptop)
+    jsonld = _json_ld(soup)
+    facts = _page_facts(soup)
     for t in soup(["script", "style", "noscript", "template"]):
         t.decompose()
-    jsonld = _json_ld(BeautifulSoup(fr.html, "lxml"))
     text = soup.get_text(" ", strip=True)
-    full = BeautifulSoup(fr.html, "lxml")
+    full = soup
     base = fr.final_url
     host = urlparse(base).netloc
 
@@ -214,7 +225,7 @@ def analyze(fr: FetchResult, js_hint: bool = False) -> dict:
     phones = sorted({p.strip() for p in PHONE_RE.findall(text) if len(re.sub(r"\D", "", p)) >= 9})[:10]
     prices = PRICE_RE.findall(text)
     headings = {f"h{i}": [h.get_text(" ", strip=True)[:120] for h in soup.find_all(f"h{i}")][:8] for i in (1, 2, 3)}
-    rendering = _detect_rendering(full, fr.html, len(text))
+    rendering = _detect_rendering(facts, fr.html, len(text))
     if js_hint:
         rendering["needs_javascript"] = True
         rendering["type"] = "client-rendered (JavaScript required)"
@@ -222,7 +233,7 @@ def analyze(fr: FetchResult, js_hint: bool = False) -> dict:
     products = _products(full, jsonld)
     if ptype == "general_website" and len(products) >= 3:
         ptype, conf = "ecommerce_listing", 0.6
-    protection = _detect_protection(fr, fr.html)
+    protection = _detect_protection(fr, facts)
 
     low_text = text.lower()
     crumbs = []

@@ -298,3 +298,18 @@ def test_groq_failure_falls_back_to_rules(site, monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("down")))
     _, j = call(site, "/static-product", "never")
     assert j["summary_source"] == "rules" and "Scraping difficulty" in j["summary"]
+
+
+def test_sitemap_lookup_runs_concurrently_and_never_blocks(site, monkeypatch):
+    import app.agent as ag
+    import time as _t
+
+    def slow_sitemap(urls):
+        _t.sleep(30)
+        return {"sitemap_urls": 999}
+    monkeypatch.setattr(ag, "sitemap_size", slow_sitemap)
+    t0 = _t.time()
+    # result() timeout is 15s: report must still come back with an unknown (None) size, not hang for 30s
+    _, j = call(site, "/static-product", "never")
+    assert _t.time() - t0 < 25
+    assert j["enterprise"]["scale"]["sitemap_urls"] is None

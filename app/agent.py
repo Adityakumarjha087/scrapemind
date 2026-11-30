@@ -1,5 +1,6 @@
 """Orchestrator: fetch -> analyze -> infer intent -> narrative (Claude if key set, else rule-based)."""
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import os
 import time
 
@@ -117,6 +118,9 @@ def run(url: str, render_mode: str = "auto") -> dict:
         pre_note = f"Plain HTTP failed ({e}) - this site only responded to a real browser."
     else:
         pre_note = None
+    # sitemap size only needs robots.txt (already fetched): look it up in the background while we render / analyse
+    pool = ThreadPoolExecutor(max_workers=1)
+    sitemap_job = pool.submit(sitemap_size, list(fr.robots.get("sitemaps") or []))
     a = analyze(fr)
     render_info = {"rendered": bool(pre_note), "reason": None, "json_apis": [], "render_ms": fr.elapsed_ms}
     blocked_plain = fr.status in (403, 429, 503) or (fr.status == 202 and len(fr.html) < 500)
@@ -142,7 +146,11 @@ def run(url: str, render_mode: str = "auto") -> dict:
             render_info["reason"] = f"Browser render failed ({str(e)[:120]}); showing plain-HTTP analysis"
     a["render"] = render_info
     intent = infer_intent(a)
-    scale = sitemap_size(fr.robots.get("sitemaps") or [])
+    try:
+        scale = sitemap_job.result(timeout=15)
+    except Exception:  # slow/huge sitemap must never hold up the report
+        scale = {"sitemap_urls": None, "child_sitemaps": 0, "checked": 0, "estimated": False}
+    pool.shutdown(wait=False)
     ent = enterprise_view(a, scale, a["page"]["page_type"])
     warnings = [pre_note] if pre_note else []
     if render_info["reason"] and not render_info["rendered"]:
