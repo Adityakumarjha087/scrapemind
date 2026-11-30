@@ -129,3 +129,14 @@ def test_og_article_beats_price_mentions():
 def test_three_plus_html_products_is_listing():
     cards = "".join(f"<div class='product-card'><h3>P{i}</h3><span>$1{i}.00</span></div>" for i in range(5))
     assert analyze(fr("<html><body><h1>Shop</h1>" + cards + "word " * 100 + "</body></html>"))["page"]["page_type"] == "ecommerce_listing"
+
+
+def test_product_page_with_spec_table_stays_product():
+    rows = "".join(f"<tr><th>Spec{i}</th><td>v{i}</td></tr>" for i in range(7))
+    html = f"<html><body><h1>A Book</h1><p class='price_color'>£51.77</p><button>Add to basket</button><table>{rows}</table>" + "word " * 100 + "</body></html>"
+    assert analyze(fr(html))["page"]["page_type"] == "ecommerce_product"
+
+
+def test_product_detected_from_stock_text_without_buy_button():
+    html = "<html><body><h1>A Book</h1><div class='product_main'><p class='price_color'>£51.77</p><p>In stock (22 available)</p></div>" + "word " * 100 + "</body></html>"
+    assert analyze(fr(html))["page"]["page_type"] == "ecommerce_product"

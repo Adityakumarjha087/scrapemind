@@ -117,8 +117,8 @@ def _classify(soup, jsonld, text, url, techs=()):
     # commerce signals
     prices = len(PRICE_RE.findall(text))
     cards = len(soup.select("[class*=product_pod], [class*=product-card], [class*=productCard], [class*=product-item], [class*=product-tile], li[class*=product], [data-product-id], [data-sku]"))
-    buy = bool(soup.select("[class*=add-to-cart], [class*=add_to_cart], [class*=addtocart], [class*=basket], button[name=add], [class*=buy-now], [id*=add-to-cart]")) or \
-        bool(re.search(r"\badd to (cart|bag|basket)\b|\bbuy now\b", low))
+    buy = bool(soup.select("[class*=add-to-cart], [class*=add_to_cart], [class*=addtocart], [class*=basket], button[name=add], [class*=buy-now], [id*=add-to-cart], [class*=product_main], [class*=product-detail], [class*=product_page], [class*=product-page], [itemprop=price]")) or \
+        bool(re.search(r"\badd to (cart|bag|basket)\b|\bbuy now\b|\b(in|out of) stock\b|\bsold out\b|\bonly \d+ left\b", low))
     ecom_tech = any(t in techs for t in ("Shopify", "WooCommerce", "Magento"))
     if cards >= 4: s["ecommerce_listing"] += 5
     elif prices >= 6 and buy: s["ecommerce_listing"] += 4
@@ -133,7 +133,7 @@ def _classify(soup, jsonld, text, url, techs=()):
     if re.search(r"/(about|contact|company|team)(-us)?$", path): s["business"] += 3
     elif re.search(r"(about us|contact us|our team|get in touch)", low) and len(text) < 3500: s["business"] += 1
     ths = len(soup.select("table th")); rows = len(soup.select("table tr"))
-    if ths >= 2 and rows >= 4: s["data_table"] += 4
+    if ths >= 2 and rows >= 4: s["data_table"] += (1 if (buy or prices) else 4)  # spec tables on shop pages are not datasets
     if soup.find("form") and soup.find("input", {"type": "password"}) and len(text) < 1200: s["login_wall"] += 5
     if not s: return "general_website", 0.3
     best, score = s.most_common(1)[0]
