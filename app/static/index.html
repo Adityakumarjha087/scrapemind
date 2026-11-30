@@ -39,7 +39,7 @@ $('#f').onsubmit=async e=>{e.preventDefault();const b=$('#b');b.disabled=true;b.
 function render(j){const a=j.analysis,d=a.data,df=a.difficulty,it=j.intent;
  const dc=df.level==='Easy'?'ok':df.level==='Medium'?'warn':'bad', col=df.level==='Easy'?'var(--ok)':df.level==='Medium'?'var(--warn)':'var(--bad)';
  let h=(j.warnings||[]).map(w=>card('⚠ Warning',esc(w),'err')).join('');
- h+=card('Agent briefing'+(j.summary_source==='claude'?' (Claude)':''),md(j.summary));
+ h+=card('Agent briefing'+(j.summary_source==='groq'?' (Groq AI)':j.summary_source==='claude'?' (Claude)':''),md(j.summary));
  h+=card('What the customer is looking for',
   `<p><b>${esc(it.page_type_label)}</b> — ${md(it.likely_goal)}</p>
    <div class="mut">This page can deliver ${it.coverage_pct}% of the typical data needs</div><div class="bar"><i style="width:${it.coverage_pct}%;background:var(--ok)"></i></div>

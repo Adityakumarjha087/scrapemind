@@ -271,3 +271,28 @@ def test_rate_limit(site, monkeypatch):
     other = client.post("/api/analyze", json={"url": site + "/static-product", "render": "never"}, headers={"x-forwarded-for": "8.8.8.8"})
     assert other.status_code == 200
     m._hits.clear()
+
+
+def test_groq_used_when_key_set(site, monkeypatch):
+    import httpx
+    seen = {}
+
+    def fake_post(url, **kw):
+        seen["url"], seen["auth"], seen["model"] = url, kw["headers"]["Authorization"], kw["json"]["model"]
+        req = httpx.Request("POST", url)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "- AI briefing from groq"}}]}, request=req)
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(httpx, "post", fake_post)
+    _, j = call(site, "/static-product", "never")
+    assert j["summary_source"] == "groq" and "AI briefing" in j["summary"]
+    assert seen["url"].startswith("https://api.groq.com/openai/v1/") and seen["auth"] == "Bearer test-key-not-real"
+
+
+def test_groq_failure_falls_back_to_rules(site, monkeypatch):
+    import httpx
+    monkeypatch.setenv("GROQ_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: (_ for _ in ()).throw(httpx.ConnectError("down")))
+    _, j = call(site, "/static-product", "never")
+    assert j["summary_source"] == "rules" and "Scraping difficulty" in j["summary"]
