@@ -121,3 +121,21 @@ def test_busy_queue_gives_friendly_error(site, monkeypatch):
     with pytest.raises(FetchError, match="busy"):
         R.render(site + "/static-product")
     slow.result(10)
+
+
+def test_warm_launches_browser_so_first_render_is_fast(site, monkeypatch):
+    monkeypatch.setattr(R, "_worker", None)
+    R.warm()
+    time.sleep(4)                                   # browser launches in the background
+    R._cache.clear()
+    t0 = time.time()
+    fr, info = R.render(site + "/js-product")
+    assert "Rendered Gadget" in fr.html and time.time() - t0 < 4
+    monkeypatch.setattr(R, "_worker", None)
+
+
+def test_app_startup_prewarm_does_not_break_startup():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as c:                      # runs startup handlers
+        assert c.get("/api/health").status_code == 200

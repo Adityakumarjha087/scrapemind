@@ -25,7 +25,7 @@ TRACKERS = ("google-analytics", "googletagmanager", "doubleclick", "googlesyndic
             "hotjar", "segment.io", "segment.com", "mixpanel", "amplitude", "fullstory", "clarity.ms", "newrelic", "nr-data",
             "sentry.io", "datadoghq", "optimizely", "criteo", "taboola", "outbrain", "adsystem", "adnxs", "scorecardresearch",
             "quantserve", "intercom", "hubspot", "tiktok", "snapchat", "linkedin.com/px", "bat.bing", "pinterest.com/ct")
-IDLE_SECONDS = int(os.getenv("SCRAPEMIND_BROWSER_IDLE", "90"))
+IDLE_SECONDS = int(os.getenv("SCRAPEMIND_BROWSER_IDLE", "300"))  # keep warm 5 min; closes after to free RAM
 CACHE_TTL = int(os.getenv("SCRAPEMIND_RENDER_CACHE_TTL", "600"))
 MAX_WAIT_JOB = 45
 
@@ -114,6 +114,14 @@ def _get_worker() -> _Worker:
         if _worker is None or not _worker.thread.is_alive():
             _worker = _Worker()
         return _worker
+
+
+def warm() -> None:
+    """Launch the worker + Chromium in the background (called at app start) so the first user does not pay the cold start."""
+    try:
+        _get_worker().submit(lambda browser: True)
+    except Exception:
+        pass
 
 
 def _do_render(browser, url: str, timeout_ms: int) -> tuple[dict, dict]:

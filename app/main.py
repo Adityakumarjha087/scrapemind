@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 import threading
 import time
 from collections import defaultdict, deque
@@ -12,7 +13,15 @@ from pydantic import BaseModel
 from .agent import run
 from .fetcher import FetchError
 
-app = FastAPI(title="ScrapeMind")
+@asynccontextmanager
+async def lifespan(_app):
+    if os.getenv("SCRAPEMIND_PREWARM", "1") == "1":  # launch Chromium in the background so the first user skips the cold start
+        from .renderer import warm
+        threading.Thread(target=warm, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="ScrapeMind", lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 
 
