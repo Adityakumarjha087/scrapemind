@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ScrapeMind</title>
+<style>
+:root{--bg:#0b1020;--card:#141b34;--line:#243056;--tx:#e6ebff;--mut:#8f9bc7;--ac:#6c8cff;--ok:#3ddc97;--warn:#ffb84d;--bad:#ff6b7a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+.wrap{max-width:1000px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:28px;margin:8px 0 4px}h1 span{color:var(--ac)}p.sub{color:var(--mut);margin:0 0 20px}
+form{display:flex;gap:8px;flex-wrap:wrap}select{padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx)}input{flex:1;min-width:220px;padding:14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:15px}
+button{padding:14px 22px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-weight:600;cursor:pointer}button:disabled{opacity:.5}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:16px}
+.card h2{margin:0 0 10px;font-size:16px;color:var(--ac);text-transform:uppercase;letter-spacing:.05em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.stat{background:#0f1530;border:1px solid var(--line);border-radius:10px;padding:12px}.stat b{display:block;font-size:20px}.stat small{color:var(--mut)}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;margin:2px;background:#1d2850}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.mut{color:var(--mut)}
+.bar{height:8px;background:#0f1530;border-radius:99px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%}
+ul{margin:6px 0;padding-left:20px}li{margin:4px 0}table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+pre{white-space:pre-wrap;word-break:break-word}.err{background:#3a1520;border-color:var(--bad)}
+.step{color:var(--mut)}
+</style></head><body><div class="wrap">
+<h1>Scrape<span>Mind</span></h1>
+<p class="sub">Paste any website link. The agent studies how it can be scraped and what a customer actually wants from it.</p>
+<form id="f"><input id="u" placeholder="https://example.com/product/123" autofocus required><select id="m" title="Browser rendering"><option value="auto">Auto render</option><option value="always">Always use browser</option><option value="never">Never (plain HTTP)</option></select><button id="b">Analyze</button></form>
+<div id="out"></div></div>
+<script>
+const $=s=>document.querySelector(s), out=$('#out');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const md=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/^[-•*] (.+)$/gm,'<li>$1</li>').replace(/\n/g,'<br>');
+const card=(t,h,c='')=>`<div class="card ${c}"><h2>${t}</h2>${h}</div>`;
+const stat=(l,v)=>`<div class="stat"><small>${esc(l)}</small><b>${esc(v)}</b></div>`;
+const list=a=>a&&a.length?'<ul>'+a.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>':'<span class="mut">none found</span>';
+$('#f').onsubmit=async e=>{e.preventDefault();const b=$('#b');b.disabled=true;b.textContent='Analyzing…';
+ out.innerHTML=card('Working','<span class="step">Fetching page → checking robots.txt → detecting rendering & protection → extracting data → inferring customer intent…</span>');
+ try{const r=await fetch('/api/analyze',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({url:$('#u').value,render:$('#m').value})});
+  const j=await r.json(); if(!r.ok) out.innerHTML=card('Could not analyze',esc(j.error||'Error'),'err'); else render(j);
+ }catch(x){out.innerHTML=card('Error',esc(x.message),'err')}
+ b.disabled=false;b.textContent='Analyze'};
+function render(j){const a=j.analysis,d=a.data,df=a.difficulty,it=j.intent;
+ const dc=df.level==='Easy'?'ok':df.level==='Medium'?'warn':'bad', col=df.level==='Easy'?'var(--ok)':df.level==='Medium'?'var(--warn)':'var(--bad)';
+ let h=(j.warnings||[]).map(w=>card('⚠ Warning',esc(w),'err')).join('');
+ h+=card('Agent briefing'+(j.summary_source==='claude'?' (Claude)':''),md(j.summary));
+ h+=card('What the customer is looking for',
+  `<p><b>${esc(it.page_type_label)}</b> — ${md(it.likely_goal)}</p>
+   <div class="mut">This page can deliver ${it.coverage_pct}% of the typical data needs</div><div class="bar"><i style="width:${it.coverage_pct}%;background:var(--ok)"></i></div>
+   <table><tr><th>Data wanted</th><th>Why customers want it</th><th>On this page?</th></tr>${it.needs.map(n=>`<tr><td>${esc(n.need)}</td><td class="mut">${esc(n.why)}</td><td class="${n.available?'ok':'bad'}">${n.available?'✔ Yes':'✘ Not found'}</td></tr>`).join('')}</table>`);
+ h+=card('How scraping works for this site',
+  `<div class="grid">${stat('Difficulty',df.level+' ('+df.score+'/100)')}${stat('Rendering',a.rendering.needs_javascript?'JavaScript':'Static HTML')}${stat('HTTP status',a.fetch.status)}${stat('Response time',a.fetch.elapsed_ms+' ms')}${stat('Page size',a.fetch.size_kb+' KB')}${stat('robots.txt',a.robots.found?(a.robots.allowed?'Allowed':'Disallowed'):'Not found')}</div>
+   <div class="bar"><i style="width:${df.score}%;background:${col}"></i></div>
+   <p><b>Browser rendering:</b> ${a.render&&a.render.rendered?`<span class="pill ok">✔ Rendered in headless Chromium (${a.render.render_ms} ms)</span> text before JS: ${a.rendering.text_before_js??'?'} chars → after: ${a.rendering.visible_text_chars}`:'<span class="mut">not needed / not used</span>'}</p>
+   ${a.render&&a.render.json_apis.length?`<p><b>Network APIs the page calls:</b></p>${list(a.render.json_apis.map(x=>x.method+' '+x.url))}`:''}
+   <p><b>Technologies:</b> ${a.rendering.technologies.map(t=>`<span class="pill">${esc(t)}</span>`).join('')||'<span class="mut">none detected</span>'}</p>
+   <p><b>Protection:</b> ${a.protection.systems.map(t=>`<span class="pill">${esc(t)}</span>`).join('')||'<span class="ok">none detected</span>'}${(a.protection.cdn||[]).map(t=>`<span class="pill">${esc(t)} CDN (no block)</span>`).join('')}</p>
+   <p class="${dc}"><b>Why this rating</b></p>${list(df.reasons)}
+   <p><b>Recommended strategy</b></p>${list(a.strategy)}`);
+ if(a.selectors.length) h+=card('Selector candidates',`<table><tr><th>Field</th><th>CSS selector</th><th>Matches</th></tr>${a.selectors.map(s=>`<tr><td>${esc(s.field)}</td><td><code>${esc(s.selector)}</code></td><td>${s.matches}</td></tr>`).join('')}</table>`);
+ if(d.products.length) h+=card('Products extracted ('+d.products.length+')',`<table><tr><th>Name</th><th>Price</th><th>Rating</th><th>Source</th></tr>${d.products.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc((p.currency||'')+' '+(p.price??''))}</td><td>${esc(p.rating??'')}</td><td class="mut">${esc(p.source)}</td></tr>`).join('')}</table>`);
+ h+=card('Data discovered',`<div class="grid">${stat('Prices',d.prices_found)}${stat('Images',d.images)}${stat('Internal links',d.links_internal)}${stat('External links',d.links_external)}${stat('Tables',d.tables.length)}${stat('Forms',d.forms.length)}${stat('Pagination',d.has_pagination?'Yes':'No')}${stat('Structured data',d.structured_data_types.join(', ')||'None')}</div>
+  <p><b>Emails:</b> ${esc(d.emails.join(', ')||'—')}</p><p><b>Phones:</b> ${esc(d.phones.join(', ')||'—')}</p><p><b>Socials:</b> ${esc(d.social_links.join(', ')||'—')}</p>
+  <p><b>Headings:</b></p>${list(a.page.headings.h1.concat(a.page.headings.h2).slice(0,8))}`);
+
+ const en=j.enterprise, lv={high:'bad',medium:'warn',low:'mut',ok:'ok'};
+ h+=card('Enterprise lens: what MNCs & product companies want',
+  `<p>Overall data readiness for enterprise use: <b>${en.overall_readiness_pct}%</b></p><div class="bar"><i style="width:${en.overall_readiness_pct}%;background:var(--ok)"></i></div>
+   ${en.use_cases.map(u=>`<div class="stat" style="margin-top:12px"><b style="font-size:16px">${esc(u.name)} <span class="pill">${u.readiness_pct}% ready</span><span class="pill">${esc(u.cadence)}</span></b>
+   <small>${esc(u.who)}</small><div>${esc(u.why)}</div><div>${u.fields.map(f=>`<span class="pill ${f.found?'ok':'bad'}">${f.found?'✔':'✘'} ${esc(f.field)}</span>`).join('')}</div></div>`).join('')}`);
+ h+=card('Field-by-field data availability',`<div>${en.fields.map(f=>`<span class="pill ${f.found?'ok':'bad'}">${f.found?'✔':'✘'} ${esc(f.field)}</span>`).join('')}</div>`);
+ h+=card('Scale & effort',`<div class="grid">${stat('Site size',en.scale.pages)}${stat('Maintenance',en.scale.maintenance)}${stat('Build vs buy',en.build_vs_buy)}</div><p class="mut">${esc(en.scale.full_crawl_note)}</p>
+  <p><b>Production pipeline needed</b></p><table>${en.pipeline.map(p=>`<tr><td><b>${esc(p.need)}</b></td><td>${esc(p.detail)}</td></tr>`).join('')}</table>`);
+ h+=card('Legal & compliance checklist',`<table>${en.compliance.map(c=>`<tr><td class="${lv[c.level]}"><b>${esc(c.level.toUpperCase())}</b></td><td><b>${esc(c.title)}</b><br><span class="mut">${esc(c.detail)}</span></td></tr>`).join('')}</table>`);
+ h+=card('Raw JSON',`<details><summary class="mut">Show</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`);
+ out.innerHTML=h}
+</script></body></html>

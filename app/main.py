@@ -1,0 +1,66 @@
+import os
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .agent import run
+from .fetcher import FetchError
+
+app = FastAPI(title="ScrapeMind")
+STATIC = Path(__file__).parent / "static"
+
+
+class Req(BaseModel):
+    url: str
+    render: str = "auto"
+
+
+RATE_LIMIT = int(os.getenv("SCRAPEMIND_RATE_LIMIT", "30"))  # analyses per IP per hour
+_hits: dict[str, deque] = defaultdict(deque)
+_lock = threading.Lock()
+_browser_slots = threading.BoundedSemaphore(int(os.getenv("SCRAPEMIND_MAX_BROWSERS", "1")))
+
+
+def _rate_limited(ip: str) -> bool:
+    now = time.time()
+    with _lock:
+        q = _hits[ip]
+        while q and now - q[0] > 3600:
+            q.popleft()
+        if len(q) >= RATE_LIMIT:
+            return True
+        q.append(now)
+        if len(_hits) > 5000:  # bound memory
+            for k in [k for k, v in _hits.items() if not v][:1000]: _hits.pop(k, None)
+    return False
+
+
+@app.post("/api/analyze")
+def analyze_url(req: Req, request: Request):
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    if _rate_limited(ip):
+        return JSONResponse({"error": f"Rate limit reached ({RATE_LIMIT} analyses per hour). Please try again later."}, status_code=429)
+    try:
+        mode = req.render if req.render in ("auto", "always", "never") else "auto"
+        return run(req.url, mode)
+    except FetchError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")

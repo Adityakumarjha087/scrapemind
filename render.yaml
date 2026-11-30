@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: scrapemind
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: SCRAPEMIND_RATE_LIMIT
+        value: "30"
+      - key: SCRAPEMIND_MAX_BROWSERS
+        value: "1"
